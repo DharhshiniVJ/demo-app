@@ -62,6 +62,47 @@ func getTask(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "task not found", http.StatusNotFound)
 }
 
+// createTask handles POST /tasks
+// Adds a new task to the in-memory store.
+func createTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var input struct {
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Title == "" {
+		http.Error(w, "title is required", http.StatusBadRequest)
+		return
+	}
+
+	newTask := Task{
+		ID:    len(tasks) + 1,
+		Title: input.Title,
+		Done:  false,
+	}
+	tasks = append(tasks, newTask)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(newTask)
+}
+
+// stats handles GET /stats
+// Returns a summary: total tasks and how many are done.
+func stats(w http.ResponseWriter, r *http.Request) {
+	done := 0
+	for _, t := range tasks {
+		if t.Done {
+			done++
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"total":%d,"done":%d,"pending":%d}`, len(tasks), done, len(tasks)-done)
+}
+
 // healthCheck handles GET /health
 // Used by load balancers and monitoring to check if the service is alive.
 func healthCheck(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +115,17 @@ func healthCheck(w http.ResponseWriter, r *http.Request) {
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthCheck)
-	mux.HandleFunc("/tasks", listTasks)
+	mux.HandleFunc("/stats", stats)
+	mux.HandleFunc("/tasks", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			listTasks(w, r)
+		case http.MethodPost:
+			createTask(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
 	mux.HandleFunc("/tasks/", getTask)
 
 	addr := ":8081"
